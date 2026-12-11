@@ -207,7 +207,7 @@ impl Excluder {
 /// first. If a future call site ever uses an `Excluder` without going
 /// through `build_site` right after, this fallback becomes a live way to
 /// silently stop respecting `.gitignore`.
-fn canonical(p: &Path) -> PathBuf {
+pub fn canonical(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 

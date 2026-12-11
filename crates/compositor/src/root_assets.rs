@@ -17,6 +17,7 @@
 //! policy — an honest 404 — and a hard error under a strict `build`.
 
 use anyhow::{anyhow, Result};
+use render_core::exclude::canonical;
 use render_core::markdown::{ImageResolution, ImageResolver};
 use render_core::{Excluder, LinkPolicy};
 use std::cell::RefCell;
@@ -116,10 +117,6 @@ impl ImageResolver for RootAssets<'_> {
         self.copies.borrow_mut().insert(site_url.clone(), abs);
         Ok(ImageResolution::Rewrite(site_url))
     }
-}
-
-fn canonical(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 fn to_url(p: &Path) -> String {
