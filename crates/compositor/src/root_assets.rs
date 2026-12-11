@@ -60,8 +60,12 @@ impl<'a> RootAssets<'a> {
     fn unresolved(&self, url: &str) -> Result<ImageResolution> {
         match self.policy {
             LinkPolicy::Strict => Err(anyhow!("unresolvable image: {url} (from the repo root)")),
-            // Lenient: emit the dead src rather than halt an unattended rebuild.
-            LinkPolicy::Lenient => Ok(ImageResolution::Keep),
+            // Lenient: emit the dead src rather than halt an unattended rebuild,
+            // and say which image in the log.
+            LinkPolicy::Lenient => {
+                eprintln!("warning: unresolvable image: {url} (from the repo root)");
+                Ok(ImageResolution::Keep)
+            }
         }
     }
 }

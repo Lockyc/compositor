@@ -280,10 +280,14 @@ fn rewrite_link(
                     page_dir.display()
                 ));
             }
-            // Lenient: fall through and emit the rewritten (dead) href so the
-            // rebuild never aborts. The link 404s in the browser — visible, not
-            // swallowed.
-            LinkPolicy::Lenient => {}
+            // Lenient: emit the rewritten (dead) href so the rebuild never
+            // aborts, and say which link in the log.
+            LinkPolicy::Lenient => {
+                eprintln!(
+                    "warning: unresolvable internal link: {url} (from {})",
+                    page_dir.display()
+                );
+            }
         }
     }
     Ok(Some(format!("{new_path}{suffix}")))
@@ -369,8 +373,14 @@ impl ImageResolver for DocsAssets {
                 page_dir.display()
             )),
             // Lenient: emit the dead src rather than abort an unattended
-            // rebuild. It 404s in the browser — visible, not swallowed.
-            LinkPolicy::Lenient => Ok(ImageResolution::Keep),
+            // rebuild, and say which image in the log.
+            LinkPolicy::Lenient => {
+                eprintln!(
+                    "warning: unresolvable image: {url} (from {})",
+                    page_dir.display()
+                );
+                Ok(ImageResolution::Keep)
+            }
         }
     }
 }
@@ -543,20 +553,34 @@ fn plan_wikilink(
                     .join(", "),
                 page_dir.display()
             )),
-            LinkPolicy::Lenient => Ok(make(&cands[0])),
+            LinkPolicy::Lenient => {
+                eprintln!(
+                    "warning: ambiguous wikilink: [[{name}]] resolved to {} of {} (from {})",
+                    cands[0].url,
+                    cands.len(),
+                    page_dir.display()
+                );
+                Ok(make(&cands[0]))
+            }
         },
         WikiResolution::Unresolved => match policy {
             LinkPolicy::Strict => Err(anyhow!(
                 "unresolvable wikilink: [[{name}]] (from {})",
                 page_dir.display()
             )),
-            LinkPolicy::Lenient => Ok(WikiAction::Dead {
-                text: if bare {
-                    name.to_string()
-                } else {
-                    label.to_string()
-                },
-            }),
+            LinkPolicy::Lenient => {
+                eprintln!(
+                    "warning: unresolvable wikilink: [[{name}]] (from {})",
+                    page_dir.display()
+                );
+                Ok(WikiAction::Dead {
+                    text: if bare {
+                        name.to_string()
+                    } else {
+                        label.to_string()
+                    },
+                })
+            }
         },
     }
 }
