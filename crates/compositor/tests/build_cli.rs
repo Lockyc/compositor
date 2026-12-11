@@ -358,6 +358,9 @@ fn a_strict_build_refuses_an_image_inside_the_build_output() {
     fs::write(tmp.join("site/x.png"), b"PNG").unwrap();
 
     let err = run_build(&tmp, LinkPolicy::Strict).unwrap_err();
-    assert!(format!("{err:#}").contains("unresolvable image: site/x.png"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("unresolvable image: site/x.png"),
+        "{err:#}"
+    );
     fs::remove_dir_all(&tmp).ok();
 }
