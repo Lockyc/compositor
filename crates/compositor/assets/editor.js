@@ -706,6 +706,9 @@
   // Set on a 409: autosave stops and the banner says why. The DOM edit stays on
   // screen to be copied — it is not discarded, and the file is not touched.
   var conflicted = false;
+  // True while a save is on the wire. A save asked for meanwhile waits for it: sent
+  // at once it would carry the old `base` and draw a 409 for the user's own write.
+  var saving = false;
   // Set true after a successful pure-prose save; the reload hook consumes it to
   // suppress exactly one self-inflicted epoch bump (the DOM already shows the
   // edit). A raw save leaves it false so the reload proceeds and re-highlights.
@@ -750,10 +753,11 @@
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    if (conflicted || !pendingUnsaved || !anyDirty()) return;
+    if (conflicted || saving || !pendingUnsaved || !anyDirty()) return;
     var rawEdit = anyRawDirty();
     var newSource = reconstruct();
     pendingUnsaved = false;
+    saving = true;
     // Decide the reload disposition BEFORE the write lands: a pure-prose save
     // suppresses its own reload, a raw save forces it through (re-highlight).
     suppressReload = !rawEdit;
@@ -763,22 +767,37 @@
       body: JSON.stringify({ url: url, source: newSource, base: base }),
     })
       .then(function (r) {
+        saving = false;
         if (r.ok) {
           base = newSource;
-        } else {
-          // The server refused the write (409 stale base, 403 page no longer
-          // editable, 500 write failed): stop autosaving and say so, keeping the
-          // edit on screen. Only a network failure (the catch) retries.
-          conflicted = true;
-          suppressReload = false;
-          showConflict(
-            r.status === 409
-              ? "This page changed on disk since you started editing."
-              : "Saving failed (HTTP " + r.status + ")."
-          );
+          // An edit made while this save was on the wire goes now, on the new base.
+          if (pendingUnsaved) save();
+          return;
         }
+        // The server refused the write (409 stale base, 403 page no longer
+        // editable, 500 write failed): stop autosaving and say so, keeping the
+        // edit on screen. Only a network failure (the catch) retries.
+        conflicted = true;
+        suppressReload = false;
+        if (r.status !== 409) {
+          showConflict("Saving failed (HTTP " + r.status + ").", null);
+          return;
+        }
+        // A 409 carries what is on disk now, shown beside the banner.
+        return r
+          .json()
+          .catch(function () {
+            return {};
+          })
+          .then(function (j) {
+            showConflict(
+              "This page changed on disk since you started editing.",
+              typeof j.current === "string" ? j.current : null
+            );
+          });
       })
       .catch(function () {
+        saving = false;
         pendingUnsaved = true;
         suppressReload = false;
       });
@@ -819,7 +838,8 @@
     return false;
   };
 
-  function showConflict(why) {
+  // `current`, when the server sent it, is the file as it is on disk now.
+  function showConflict(why, current) {
     if (document.querySelector(".edit-conflict")) return;
     var banner = document.createElement("div");
     banner.className = "edit-conflict";
@@ -836,6 +856,16 @@
       location.reload();
     });
     banner.appendChild(reload);
+    if (current !== null && current !== undefined) {
+      var disk = document.createElement("details");
+      var summary = document.createElement("summary");
+      summary.textContent = "The page on disk now";
+      var pre = document.createElement("pre");
+      pre.textContent = current;
+      disk.appendChild(summary);
+      disk.appendChild(pre);
+      banner.appendChild(disk);
+    }
     document.body.insertBefore(banner, document.body.firstChild);
   }
 

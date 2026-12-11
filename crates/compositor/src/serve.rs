@@ -350,8 +350,14 @@ fn edit_is_same_origin(req: &Request) -> bool {
 /// harmless scratch, never a partially-written page — and is logged rather
 /// than panicking, so the serve loop stays up.
 fn handle_edit(mut req: Request, state: &RwLock<ServedSite>) {
+    // Every refusal leaves a line, so a blocked cross-site write or a "my save was
+    // refused" report has a server-side record of which page and why.
+    let refuse = |req: Request, status: u16, url: &str, why: &str| {
+        eprintln!("edit refused ({status}) {url}: {why}");
+        respond_text(req, status, why);
+    };
     if !edit_is_same_origin(&req) {
-        respond_text(req, 403, "cross-origin edit refused");
+        refuse(req, 403, "-", "cross-origin edit refused");
         return;
     }
 
@@ -361,14 +367,14 @@ fn handle_edit(mut req: Request, state: &RwLock<ServedSite>) {
         .take(MAX_EDIT_BODY + 1)
         .read_to_end(&mut body);
     if read.is_err() || body.len() as u64 > MAX_EDIT_BODY {
-        respond_text(req, 400, "bad request body");
+        refuse(req, 400, "-", "bad request body");
         return;
     }
 
     let edit: EditRequest = match serde_json::from_slice(&body) {
         Ok(e) => e,
         Err(_) => {
-            respond_text(req, 400, "malformed edit request");
+            refuse(req, 400, "-", "malformed edit request");
             return;
         }
     };
@@ -380,7 +386,7 @@ fn handle_edit(mut req: Request, state: &RwLock<ServedSite>) {
         .get(&edit.url)
         .cloned();
     let Some(path) = mapped else {
-        respond_text(req, 403, "not an editable target");
+        refuse(req, 403, &edit.url, "not an editable target");
         return;
     };
 
@@ -389,8 +395,28 @@ fn handle_edit(mut req: Request, state: &RwLock<ServedSite>) {
     // pair). The temp file sits beside the real file so the rename stays on
     // one filesystem, and takes the original's permissions.
     let path = std::fs::canonicalize(&path).unwrap_or(path);
-    if !std::fs::read_to_string(&path).is_ok_and(|current| current == edit.base) {
-        respond_text(req, 409, "changed on disk since it was loaded");
+    let current = std::fs::read_to_string(&path).ok();
+    if current.as_deref() != Some(edit.base.as_str()) {
+        // The refusal carries what is on disk now, so a client sees the change
+        // without a second read.
+        eprintln!(
+            "edit refused (409) {}: changed on disk since it was loaded",
+            edit.url
+        );
+        let body = serde_json::json!({
+            "error": "changed on disk since it was loaded",
+            "current": current,
+        });
+        respond(req, 409, "application/json", body.to_string().into_bytes());
+        return;
+    }
+    // Every earlier version is kept, outside the repo, before it is replaced.
+    if let Err(e) = keep_version(&path, current.as_deref().unwrap_or_default()) {
+        eprintln!(
+            "edit refused (500) {}: earlier version not kept: {e}",
+            edit.url
+        );
+        respond_text(req, 500, "earlier version could not be kept");
         return;
     }
     let tmp_path = path.with_extension(format!("md.tmp-{}", std::process::id()));
@@ -408,6 +434,47 @@ fn handle_edit(mut req: Request, state: &RwLock<ServedSite>) {
             respond_text(req, 500, "write failed");
         }
     }
+}
+
+/// Where earlier versions of edited pages are kept: `$COMPOSITOR_HISTORY_DIR`, else
+/// `$XDG_STATE_HOME/compositor/history`, else `~/.local/state/compositor/history`.
+/// Outside the repo, so nothing lands in the consuming tree.
+fn history_dir() -> Option<PathBuf> {
+    // Tests keep their versions in a scratch dir, never the user's state.
+    #[cfg(test)]
+    return Some(
+        std::env::temp_dir().join(format!("compositor-history-test-{}", std::process::id())),
+    );
+    #[allow(unreachable_code)]
+    if let Some(d) = std::env::var_os("COMPOSITOR_HISTORY_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+    Some(state.join("compositor/history"))
+}
+
+/// Keep `content`, the version of `path` an edit is about to replace, as
+/// `<history>/<path hash>/<unix nanos>.md`, beside a `source` file naming `path`.
+/// Restoring one is a copy back.
+fn keep_version(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::hash::{Hash, Hasher};
+    let root = history_dir().ok_or_else(|| std::io::Error::other("no history dir"))?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    let dir = root.join(format!("{:016x}", h.finish()));
+    std::fs::create_dir_all(&dir)?;
+    let source = dir.join("source");
+    if !source.exists() {
+        std::fs::write(&source, path.to_string_lossy().as_bytes())?;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    std::fs::write(dir.join(format!("{nanos}.md")), content)
 }
 
 fn handle(req: Request, state: &RwLock<ServedSite>, docs: &Path) {
@@ -1644,6 +1711,23 @@ mod tests {
         );
         assert!(stale.contains("409"), "resp: {stale}");
         assert_eq!(std::fs::read_to_string(&src).unwrap(), "# Edited\n\npara\n");
+        // The refusal carries what is on disk now.
+        assert!(
+            stale.contains(r##""current":"# Edited\n\npara\n""##),
+            "resp: {stale}"
+        );
+        // The write kept the version it replaced.
+        let kept: Vec<String> = std::fs::read_dir(history_dir().unwrap())
+            .unwrap()
+            .flatten()
+            .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+            .filter(|f| f.path().extension().is_some_and(|e| e == "md"))
+            .map(|f| std::fs::read_to_string(f.path()).unwrap())
+            .collect();
+        assert!(
+            kept.iter().any(|k| k == "# One\n\npara\n"),
+            "kept: {kept:?}"
+        );
 
         // An unmapped url is refused — cannot write an arbitrary path.
         let bad = post(

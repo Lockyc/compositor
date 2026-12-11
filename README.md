@@ -41,8 +41,10 @@ compositor serve --dir path/to/docs-repo --open    # live-reload dev server
 - **Edit in place.** On a loopback `serve`, a topbar toggle turns the site into an editor: click
   a paragraph, heading, list, table or code block and edit it as rendered. Changes autosave to
   the source `.md` and only the blocks you touch are rewritten. If the file changes on disk while
-  you're editing, the save is refused rather than overwriting it, and your edit stays on screen
-  to copy. Editing is never present in `build` output.
+  you're editing, the save is refused rather than overwriting it: your edit stays on screen to
+  copy, beside the page as it is on disk now. Every save first keeps the version it replaces
+  under `~/.local/state/compositor/history/` (`$XDG_STATE_HOME`, or `$COMPOSITOR_HISTORY_DIR`),
+  one folder per page with a `source` file naming it. Editing is never present in `build` output.
 
 ## What you get
 
