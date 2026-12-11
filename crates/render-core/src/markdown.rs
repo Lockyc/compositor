@@ -328,6 +328,13 @@ pub enum ImageResolution {
 /// strictly, so one shared policy argument could not express both.
 pub trait ImageResolver {
     fn resolve(&self, url: &str, page_dir: &Path) -> Result<ImageResolution>;
+
+    /// Whether `abs`, a file from outside the docs tree, is gitignored and so never
+    /// published. The repo-root resolver asks the build's `Excluder`; a resolver over
+    /// the docs tree alone has no such files.
+    fn gitignored(&self, _abs: &Path) -> bool {
+        false
+    }
 }
 
 /// Validates a docs page's images against the asset set `build_site` collected

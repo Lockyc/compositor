@@ -67,6 +67,10 @@ impl<'a> RootAssets<'a> {
 }
 
 impl ImageResolver for RootAssets<'_> {
+    fn gitignored(&self, abs: &Path) -> bool {
+        self.excluder.is_gitignored(&canonical(abs))
+    }
+
     fn resolve(&self, url: &str, _page_dir: &Path) -> Result<ImageResolution> {
         // `page_dir` is always "" here: a repo-root page sits at the site root,
         // so the base is the repo root itself.

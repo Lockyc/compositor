@@ -312,3 +312,36 @@ fn build_renders_admonition_into_html() {
     assert!(html.contains("<strong>careful</strong>"), "{html}");
     fs::remove_dir_all(&tmp).ok();
 }
+
+#[test]
+fn build_never_publishes_a_gitignored_repo_root_claude_or_readme() {
+    let tmp = std::env::temp_dir().join(format!(
+        "compositor-build-ignored-root-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("docs")).unwrap();
+    std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&tmp)
+        .status()
+        .unwrap();
+    fs::write(tmp.join("compositor.toml"), "site_name = \"Test\"\n").unwrap();
+    fs::write(tmp.join(".gitignore"), "CLAUDE.md\nREADME.md\n").unwrap();
+    fs::write(tmp.join("CLAUDE.md"), "# private agent notes\n").unwrap();
+    fs::write(tmp.join("README.md"), "# private readme\n").unwrap();
+    fs::write(tmp.join("docs/guide.md"), "# Guide\n").unwrap();
+
+    run_build(&tmp, LinkPolicy::Strict).unwrap();
+
+    assert!(
+        !tmp.join("site/CLAUDE.html").exists(),
+        "a gitignored CLAUDE.md is never rendered"
+    );
+    let index = fs::read_to_string(tmp.join("site/index.html")).unwrap();
+    assert!(
+        !index.contains("private readme"),
+        "a gitignored README is not the home"
+    );
+    fs::remove_dir_all(&tmp).ok();
+}

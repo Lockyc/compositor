@@ -277,7 +277,7 @@ fn repo_readme_home(
     images: &dyn ImageResolver,
     edit: bool,
 ) -> Result<Option<Page>> {
-    let Some(path) = find_repo_root_md(project_dir, "readme") else {
+    let Some(path) = find_repo_root_md(project_dir, "readme", images) else {
         return Ok(None);
     };
     let Ok(raw) = std::fs::read_to_string(&path) else {
@@ -317,8 +317,9 @@ fn repo_readme_home(
 /// the one discovery function for the repo-root files compositor surfaces from
 /// outside the docs tree (`README.md` → home, `CLAUDE.md`/`AGENTS.md` → nav entry).
 /// A symlink counts only when its target is inside `dir` (`CLAUDE.md` → `AGENTS.md`
-/// does; a link to a file elsewhere would publish it).
-fn find_repo_root_md(dir: &Path, stem: &str) -> Option<PathBuf> {
+/// does; a link to a file elsewhere would publish it). A gitignored file never
+/// counts: gitignored means never rendered (`images` asks the build's `Excluder`).
+fn find_repo_root_md(dir: &Path, stem: &str, images: &dyn ImageResolver) -> Option<PathBuf> {
     let root = std::fs::canonicalize(dir).ok()?;
     std::fs::read_dir(dir)
         .ok()?
@@ -331,6 +332,7 @@ fn find_repo_root_md(dir: &Path, stem: &str) -> Option<PathBuf> {
                     .and_then(|s| s.to_str())
                     .is_some_and(|s| s.eq_ignore_ascii_case(stem))
                 && std::fs::canonicalize(p).is_ok_and(|t| t.starts_with(&root))
+                && !images.gitignored(p)
         })
 }
 
@@ -371,7 +373,7 @@ fn surface_repo_instruction_file(
     if site.pages.iter().any(|p| p.url == url) {
         return Ok(None);
     }
-    let Some(path) = find_repo_root_md(project_dir, &stem) else {
+    let Some(path) = find_repo_root_md(project_dir, &stem, images) else {
         return Ok(None);
     };
     let Ok(raw) = std::fs::read_to_string(&path) else {
@@ -1412,11 +1414,11 @@ mod tests {
         std::os::unix::fs::symlink(repo.join("AGENTS.md"), repo.join("CLAUDE.md")).unwrap();
         std::os::unix::fs::symlink(outside.join("private.md"), repo.join("README.md")).unwrap();
         assert!(
-            find_repo_root_md(&repo, "claude").is_some(),
+            find_repo_root_md(&repo, "claude", &no_images()).is_some(),
             "an in-repo link counts"
         );
         assert!(
-            find_repo_root_md(&repo, "readme").is_none(),
+            find_repo_root_md(&repo, "readme", &no_images()).is_none(),
             "an escaping link does not"
         );
         let _ = std::fs::remove_dir_all(&base);
