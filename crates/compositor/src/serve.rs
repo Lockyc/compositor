@@ -39,12 +39,6 @@ pub(crate) struct ServedSite {
     /// `edit_enabled` (which an embedder may force off). A loopback site answers
     /// only loopback `Host` headers, so a DNS-rebound name can't read it.
     pub(crate) loopback_bind: bool,
-    /// Where `build` writes this site. In a bare folder it sits inside the docs
-    /// dir, so the on-demand asset branch skips it and its `<out>.tmp-*`
-    /// staging debris exactly as `build`'s asset copy does (`is_build_output`).
-    /// `None` when `build` would refuse the configured `out_dir`
-    /// (`build::resolve_out_dir`): there is no build output to skip.
-    pub(crate) out_dir: Option<PathBuf>,
 }
 
 /// The client script, baselined at the epoch the page was built at (not the
@@ -578,19 +572,15 @@ fn handle(req: Request, state: &RwLock<ServedSite>, docs: &Path) {
     // never a path the `Excluder` hides — both `exclude` and gitignore rules hide
     // a tree from `build`, and serving it anyway on direct URL would defeat that,
     // especially with `serve --host 0.0.0.0`).
-    let (excluder, out_dir) = {
-        let s = state.read().expect("state lock");
-        (Arc::clone(&s.excluder), s.out_dir.clone())
-    };
+    // The build output and its staging are among what the `Excluder` hides
+    // (`build::site_excluder`).
+    let excluder = Arc::clone(&state.read().expect("state lock").excluder);
     if is_safe(&url)
         && !render_core::is_page_source(Path::new(&url))
         && !excluder.is_excluded(Path::new(&url))
     {
         let asset = docs.join(&url);
-        let built = out_dir
-            .as_deref()
-            .is_some_and(|out| crate::build::is_build_output(&asset, out));
-        if !built && excluder.is_contained_file(&asset) {
+        if excluder.is_contained_file(&asset) {
             if let Ok(bytes) = std::fs::read(&asset) {
                 respond(req, 200, content_type(&url), bytes);
                 return;
@@ -635,7 +625,7 @@ fn rebuild_into(state: &RwLock<ServedSite>, cfg: &SiteConfig, docs: &Path, proje
     // Rebuilt per cycle so a `.gitignore` edit takes effect, and stored into the
     // state alongside the pages it produced so the render and `handle`'s
     // on-demand asset check always agree.
-    let excluder = Arc::new(Excluder::new(project_dir, docs, &cfg.exclude));
+    let excluder = Arc::new(crate::build::site_excluder(project_dir, docs, cfg));
     for w in excluder.warnings() {
         eprintln!("warning: {w}");
     }
@@ -833,15 +823,15 @@ fn setup(project_dir: &Path, host: &str, port: Option<u16>, allow_edit: bool) ->
     let cfg = SiteConfig::load(project_dir)?;
     let docs = cfg.docs_path(project_dir);
 
-    let excluder = Arc::new(Excluder::new(project_dir, &docs, &cfg.exclude));
+    let excluder = Arc::new(crate::build::site_excluder(project_dir, &docs, &cfg));
     for w in excluder.warnings() {
         eprintln!("warning: {w}");
     }
+    if let Err(e) = crate::build::resolve_out_dir(project_dir, &docs, cfg.out_dir()) {
+        eprintln!("warning: {e}");
+    }
 
     let edit_enabled = allow_edit && host_is_loopback(host);
-    let out_dir = crate::build::resolve_out_dir(project_dir, &docs, cfg.out_dir())
-        .inspect_err(|e| eprintln!("warning: {e}"))
-        .ok();
 
     let mut site = build_site(&docs, LinkPolicy::Lenient, &excluder, edit_enabled)?;
     let (pages, root_assets, editable) =
@@ -854,7 +844,6 @@ fn setup(project_dir: &Path, host: &str, port: Option<u16>, allow_edit: bool) ->
         editable,
         edit_enabled,
         loopback_bind: host_is_loopback(host),
-        out_dir,
     }));
 
     let watcher = spawn_watcher(
@@ -1116,7 +1105,6 @@ mod tests {
             editable: HashMap::new(),
             edit_enabled: false,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }))
     }
 
@@ -1280,7 +1268,6 @@ mod tests {
             editable: HashMap::new(),
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -1396,7 +1383,6 @@ mod tests {
             editable: HashMap::new(),
             edit_enabled: false,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
 
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
@@ -1442,7 +1428,6 @@ mod tests {
             editable,
             edit_enabled: false,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         });
         assert!(state.read().unwrap().pages["index.html"].contains("One"));
 
@@ -1689,7 +1674,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -1822,7 +1806,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -1869,7 +1852,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -1919,7 +1901,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -1954,7 +1935,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2001,7 +1981,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2049,7 +2028,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2089,7 +2067,6 @@ mod tests {
             editable,
             edit_enabled: false,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2128,7 +2105,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2283,7 +2259,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2375,7 +2350,6 @@ mod tests {
             editable,
             edit_enabled: true,
             loopback_bind: true,
-            out_dir: Some(PathBuf::from("site")),
         }));
         let server = std::sync::Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let addr = server.server_addr().to_ip().unwrap();
@@ -2554,7 +2528,6 @@ mod edit_sequences {
                 editable,
                 edit_enabled: true,
                 loopback_bind: true,
-                out_dir: Some(tmp.join("site")),
             }));
             let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
             let addr = server.server_addr().to_ip().unwrap();

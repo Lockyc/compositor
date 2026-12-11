@@ -11,7 +11,7 @@ pub fn run_build(project_dir: &Path, policy: LinkPolicy) -> Result<()> {
     let docs = cfg.docs_path(project_dir);
     let out = resolve_out_dir(project_dir, &docs, cfg.out_dir())?;
 
-    let excluder = Excluder::new(project_dir, &docs, &cfg.exclude);
+    let excluder = site_excluder(project_dir, &docs, &cfg);
     for w in excluder.warnings() {
         eprintln!("warning: {w}");
     }
@@ -36,7 +36,7 @@ pub fn run_build(project_dir: &Path, policy: LinkPolicy) -> Result<()> {
             }
             std::fs::write(&dest, html)?;
         }
-        copy_assets(&docs, &out, &staging, &excluder)?;
+        copy_assets(&docs, &staging, &excluder)?;
         copy_root_assets(&staging, &themed.root_assets)?;
         write_shell_assets(&staging)?;
         swap_into_place(&staging, &out)
@@ -57,24 +57,16 @@ fn sibling(out: &Path, suffix: &str) -> PathBuf {
     out.with_file_name(name)
 }
 
-/// True for `out` and for any `<out>.tmp-*` build scratch beside it, including one
-/// a killed build left behind. In a bare folder `out` sits inside the docs dir, so
-/// the asset walk must skip all of them or it copies a site into itself.
-pub(crate) fn is_build_output(path: &Path, out: &Path) -> bool {
-    if path.starts_with(out) {
-        return true;
+/// The site's one `Excluder`: the config's `exclude` patterns and the repo's
+/// `.gitignore`s, plus the build output and its `<out>.tmp-*` staging when
+/// `out_dir` resolves. `build`, `serve` and each `serve` rebuild all make theirs
+/// here, so the asset walk, asset copy and on-demand serving agree.
+pub(crate) fn site_excluder(project_dir: &Path, docs: &Path, cfg: &SiteConfig) -> Excluder {
+    let excluder = Excluder::new(project_dir, docs, &cfg.exclude);
+    match resolve_out_dir(project_dir, docs, cfg.out_dir()) {
+        Ok(out) => excluder.with_build_output(&out),
+        Err(_) => excluder,
     }
-    let (Some(parent), Some(stem)) = (out.parent(), out.file_name()) else {
-        return false;
-    };
-    let mut prefix = stem.to_owned();
-    prefix.push(".tmp-");
-    let prefix = prefix.to_string_lossy().into_owned();
-    path.strip_prefix(parent)
-        .ok()
-        .and_then(|rel| rel.components().next())
-        .and_then(|first| first.as_os_str().to_str())
-        .is_some_and(|first| first.starts_with(&prefix))
 }
 
 fn remove_if_present(dir: &Path) -> Result<()> {
@@ -168,9 +160,9 @@ pub(crate) fn resolve_out_dir(project_dir: &Path, docs: &Path, out_dir: &str) ->
         }
     }
     let out = project_dir.join(out_dir);
-    let out_canon = canonical_lenient(&out);
+    let out_canon = render_core::exclude::canonical_lenient(&out);
     for (what, protected) in [("project directory", project_dir), ("docs directory", docs)] {
-        if canonical_lenient(protected).starts_with(&out_canon) {
+        if render_core::exclude::canonical_lenient(protected).starts_with(&out_canon) {
             return Err(anyhow!(
                 "out_dir {out_dir:?} would delete the {what} {} on build; point it elsewhere",
                 protected.display()
@@ -180,43 +172,20 @@ pub(crate) fn resolve_out_dir(project_dir: &Path, docs: &Path, out_dir: &str) ->
     Ok(out)
 }
 
-/// `path` canonicalized through its deepest existing ancestor, so a not-yet-
-/// created `out_dir` still compares against canonical roots (macOS `/tmp` is
-/// `/private/tmp`). Components below that ancestor are appended as written;
-/// `resolve_out_dir` has already refused `.`/`..`, so they are plain names.
-fn canonical_lenient(path: &Path) -> PathBuf {
-    let mut tail = Vec::new();
-    let mut cur = path;
-    loop {
-        if let Ok(c) = std::fs::canonicalize(cur) {
-            return tail.iter().rev().fold(c, |acc: PathBuf, n| acc.join(n));
-        }
-        match (cur.parent(), cur.file_name()) {
-            (Some(parent), Some(name)) => {
-                tail.push(name.to_owned());
-                cur = parent;
-            }
-            _ => return path.to_path_buf(),
-        }
-    }
-}
-
-/// Mirror every non-Markdown file in `docs` into `dest_root` (the staging dir of
-/// the build whose final home is `out`), preserving relative paths. Markdown is
-/// rendered to HTML elsewhere; everything else (images, downloads, data files a
-/// page links to) is copied verbatim so those references resolve in the built
-/// site — matching MkDocs, which copies all non-doc files from the docs dir into
-/// the output.
-fn copy_assets(docs: &Path, out: &Path, dest_root: &Path, excluder: &Excluder) -> Result<()> {
-    // Skip the output tree and its staging siblings (`is_build_output`).
-    // Excluded directories are pruned rather than walked file by file.
+/// Mirror every non-Markdown file in `docs` into `dest_root` (a build's staging
+/// dir), preserving relative paths. Markdown is rendered to HTML elsewhere;
+/// everything else (images, downloads, data files a page links to) is copied
+/// verbatim so those references resolve in the built site, as MkDocs copies all
+/// non-doc files from the docs dir into the output.
+fn copy_assets(docs: &Path, dest_root: &Path, excluder: &Excluder) -> Result<()> {
+    // Excluded directories, the build output among them (`site_excluder`), are
+    // pruned rather than walked file by file.
     for entry in WalkDir::new(docs).into_iter().filter_entry(|e| {
-        !is_build_output(e.path(), out)
-            && (e.depth() == 0
-                || !e.file_type().is_dir()
-                || e.path()
-                    .strip_prefix(docs)
-                    .is_ok_and(|rel| !excluder.is_excluded_dir(rel)))
+        e.depth() == 0
+            || !e.file_type().is_dir()
+            || e.path()
+                .strip_prefix(docs)
+                .is_ok_and(|rel| !excluder.is_excluded_dir(rel))
     }) {
         let entry = entry?;
         let path = entry.path();

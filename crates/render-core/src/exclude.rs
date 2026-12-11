@@ -33,9 +33,26 @@ pub struct Excluder {
     /// deepest-first so a nested file wins, as in git.
     gitignores: Vec<Gitignore>,
     warnings: Vec<String>,
+    /// The site's build output (`canonical_lenient`), set by `with_build_output`.
+    /// In a bare folder it sits inside the docs dir: it and its `<out>.tmp-*`
+    /// staging are kept out, or a build copies a site into itself.
+    build_output: Option<PathBuf>,
 }
 
 impl Excluder {
+    /// Keep out `out`, where the site is built, and its `<out>.tmp-*` staging,
+    /// a killed build's included.
+    pub fn with_build_output(mut self, out: &Path) -> Excluder {
+        self.build_output = Some(canonical_lenient(out));
+        self
+    }
+
+    fn in_build_output(&self, rel: &Path) -> bool {
+        self.build_output
+            .as_deref()
+            .is_some_and(|out| is_build_output(&self.docs_dir.join(rel), out))
+    }
+
     pub fn new(project_dir: &Path, docs_dir: &Path, patterns: &[String]) -> Excluder {
         let docs_dir = canonical(docs_dir);
         let repo_root = find_repo_root(&canonical(project_dir));
@@ -52,12 +69,13 @@ impl Excluder {
             repo_root,
             gitignores,
             warnings,
+            build_output: None,
         }
     }
 
     /// True when `rel` — a docs-dir-relative path to a **file** — is kept out.
     pub fn is_excluded(&self, rel: &Path) -> bool {
-        if in_git_dir(rel) {
+        if in_git_dir(rel) || self.in_build_output(rel) {
             return true;
         }
         // `exclude` first, so it wins over a gitignore `!negation`: it is
@@ -76,6 +94,7 @@ impl Excluder {
     /// directory-pruning rule nothing under an excluded directory is included.
     pub fn is_excluded_dir(&self, rel: &Path) -> bool {
         in_git_dir(rel)
+            || self.in_build_output(rel)
             || matches_patterns(rel, &self.patterns)
             || self.is_ignored_under(&self.docs_dir.join(rel), true)
     }
@@ -209,6 +228,45 @@ impl Excluder {
 /// silently stop respecting `.gitignore`.
 pub fn canonical(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// `path` canonicalized through its deepest existing ancestor, so a not-yet-
+/// created `out_dir` still compares against canonical roots (macOS `/tmp` is
+/// `/private/tmp`). Components below that ancestor are appended as written;
+/// `resolve_out_dir` has already refused `.`/`..`, so they are plain names.
+pub fn canonical_lenient(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(c) = std::fs::canonicalize(cur) {
+            return tail.iter().rev().fold(c, |acc: PathBuf, n| acc.join(n));
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name.to_owned());
+                cur = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// True for `out` and for any `<out>.tmp-*` build scratch beside it.
+fn is_build_output(path: &Path, out: &Path) -> bool {
+    if path.starts_with(out) {
+        return true;
+    }
+    let (Some(parent), Some(stem)) = (out.parent(), out.file_name()) else {
+        return false;
+    };
+    let mut prefix = stem.to_owned();
+    prefix.push(".tmp-");
+    let prefix = prefix.to_string_lossy().into_owned();
+    path.strip_prefix(parent)
+        .ok()
+        .and_then(|rel| rel.components().next())
+        .and_then(|first| first.as_os_str().to_str())
+        .is_some_and(|first| first.starts_with(&prefix))
 }
 
 /// True when `rel` is inside a git dir (this repo's or a nested one's), or is

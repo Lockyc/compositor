@@ -345,3 +345,19 @@ fn build_never_publishes_a_gitignored_repo_root_claude_or_readme() {
     );
     fs::remove_dir_all(&tmp).ok();
 }
+
+#[test]
+fn a_strict_build_refuses_an_image_inside_the_build_output() {
+    let tmp = std::env::temp_dir().join(format!("compositor-build-outimg-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("site")).unwrap();
+    // A bare folder: site/ is the build output, inside the docs dir. A page
+    // pointing into it would pass the image check and 404 once the build
+    // replaced site/, so the check refuses it as the copy skips it.
+    fs::write(tmp.join("index.md"), "# Home\n\n![x](site/x.png)").unwrap();
+    fs::write(tmp.join("site/x.png"), b"PNG").unwrap();
+
+    let err = run_build(&tmp, LinkPolicy::Strict).unwrap_err();
+    assert!(format!("{err:#}").contains("unresolvable image: site/x.png"), "{err:#}");
+    fs::remove_dir_all(&tmp).ok();
+}
