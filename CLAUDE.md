@@ -177,8 +177,8 @@ bug and "fixed" against the reasoning that deferred it.
     `/__edit` accepts only a url already in `ServedSite.editable` and writes exactly the
     file that map recorded, atomically (temp-write + rename); a url with no backing source
     (a generated index, or the promoted docs-root `/`-alias) or off the map is refused. The
-    map holds **only pages that carry an editor** (`edit_source.is_some()`) — which now
-    includes the repo-root README/CLAUDE/AGENTS pages alongside the docs tree — so any other
+    map holds **only pages that carry an editor** (`edit_source.is_some()`), the repo-root
+    README/CLAUDE/AGENTS pages included alongside the docs tree, so any other
     page's url is refused too; the map *is* the write boundary. `/__edit` also enforces
     **same-origin** (`Sec-Fetch-Site` `same-origin`/`none` or `Origin` authority matching
     `Host`; a non-browser client sending none is allowed), and every request on a loopback bind
@@ -196,7 +196,7 @@ Cargo.toml                      # [workspace] members
 crates/
   render-core/                  # library: Markdown -> HTML, frontmatter, title
                                  # resolution, nav tree, link rewrite -> SiteModel.
-                                 # No CLI/disk assumptions, so `serve` and host
+                                 # No CLI assumptions, so `serve` and host
                                  # apps reuse it.
   compositor/                   # CLI + library: config load, Pico-based theme wrap
                                  # (askama) served via a linked assets/compositor.css
@@ -230,8 +230,8 @@ stored, so it cannot drift. The general rule for this API: whenever the graceful
 failure the CLI would have printed, the handle has to expose it — an embedded consumer only knows
 what the type tells it.
 
-lector (`github.com/lockyc/lector`) is the first consumer: one `ServeHandle` per doc-repo tab. So
-compositor now has a **second build toolchain** — its own `rust-toolchain.toml` standalone, and
+lector (`github.com/lockyc/lector`) consumes it: one `ServeHandle` per doc-repo tab. So
+compositor has a **second build toolchain** — its own `rust-toolchain.toml` standalone, and
 lector's pin when consumed as a git dep (rustup resolves from the dir `cargo` runs in, never from
 `~/.cargo/git/checkouts/`). The two can diverge; lector's build is the drift detector, and the failure
 is loud and local. Do not add a pin here to "fix" that — this repo's pin governs its own gate and release build.
