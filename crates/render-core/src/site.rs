@@ -101,11 +101,7 @@ pub fn humanize_filename(stem: &str) -> String {
 }
 
 fn url_for(rel: &Path) -> String {
-    let mut s = rel.to_string_lossy().replace('\\', "/");
-    if let Some(stripped) = s.strip_suffix(".md") {
-        s = format!("{stripped}.html");
-    }
-    s
+    crate::page_url(&rel.to_string_lossy().replace('\\', "/"))
 }
 
 pub fn build_site(
@@ -136,7 +132,7 @@ pub fn build_site(
     for entry in walk {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+        if !crate::is_page_source(path) {
             // Non-Markdown files are the site's assets. Collect them (same
             // Excluder as the pages) so images can be validated in pass 2;
             // compositor's `copy_assets` is what actually mirrors them out.

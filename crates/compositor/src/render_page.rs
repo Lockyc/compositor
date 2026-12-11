@@ -327,7 +327,7 @@ fn find_repo_root_md(dir: &Path, stem: &str, images: &dyn ImageResolver) -> Opti
         .map(|e| e.path())
         .find(|p| {
             p.is_file()
-                && p.extension().and_then(|e| e.to_str()) == Some("md")
+                && render_core::is_page_source(p)
                 && p.file_stem()
                     .and_then(|s| s.to_str())
                     .is_some_and(|s| s.eq_ignore_ascii_case(stem))

@@ -261,17 +261,17 @@ fn rewrite_link(
     }
     let (path_part, suffix, decoded) = split_url(url);
     // Only a page link: `checksums.md5` or `report.mdx` is an asset, not a page.
-    if !path_part.ends_with(".md") {
+    if !crate::is_page_source(Path::new(path_part)) {
         return Ok(None);
     }
     // Resolve relative to the page's directory, normalizing `..`/`.`, purely
     // to validate the link against the known (site-root-relative) urls.
     let joined = page_dir.join(decoded);
     let normalized = normalize(&joined);
-    let resolved_target = md_ext_to_html(&normalized.to_string_lossy());
+    let resolved_target = crate::page_url(&normalized.to_string_lossy());
     // The emitted href stays relative to the page (only the extension
     // changes) — we don't want to rewrite "tar.md" into "cli/tar.html".
-    let new_path = md_ext_to_html(path_part);
+    let new_path = crate::page_url(path_part);
     if !known.contains(&resolved_target) {
         match policy {
             LinkPolicy::Strict => {
@@ -632,16 +632,6 @@ fn apply_wikilink<'a>(node: &'a AstNode<'a>, action: WikiAction, arena: &'a Aren
     };
     node.data.borrow_mut().value = value;
     node.append(arena.alloc(NodeValue::Text(text).into()));
-}
-
-/// Swap a *trailing* `.md` for `.html`, leaving any earlier `.md` substring
-/// intact — mirroring `site::url_for`'s `strip_suffix(".md")`. An
-/// all-occurrences replace would corrupt a path like `notes.md.md`.
-fn md_ext_to_html(path: &str) -> String {
-    match path.strip_suffix(".md") {
-        Some(stem) => format!("{stem}.html"),
-        None => path.to_string(),
-    }
 }
 
 fn normalize(p: &Path) -> PathBuf {

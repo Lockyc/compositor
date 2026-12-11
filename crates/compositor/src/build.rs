@@ -223,7 +223,7 @@ fn copy_assets(docs: &Path, out: &Path, dest_root: &Path, excluder: &Excluder) -
         if !excluder.is_contained_file(path) {
             continue;
         }
-        if path.extension().and_then(|e| e.to_str()) == Some("md") {
+        if render_core::is_page_source(path) {
             continue;
         }
         let rel = path.strip_prefix(docs)?;

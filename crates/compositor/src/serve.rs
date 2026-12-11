@@ -582,7 +582,10 @@ fn handle(req: Request, state: &RwLock<ServedSite>, docs: &Path) {
         let s = state.read().expect("state lock");
         (Arc::clone(&s.excluder), s.out_dir.clone())
     };
-    if is_safe(&url) && !url.ends_with(".md") && !excluder.is_excluded(Path::new(&url)) {
+    if is_safe(&url)
+        && !render_core::is_page_source(Path::new(&url))
+        && !excluder.is_excluded(Path::new(&url))
+    {
         let asset = docs.join(&url);
         let built = out_dir
             .as_deref()
