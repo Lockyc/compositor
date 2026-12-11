@@ -105,6 +105,9 @@ release notes="RELEASE_NOTES.md":
     git tag -a "${tag}" -m "${tag}" main
     git push origin "${tag}"
     gh release create "${tag}" --target main --title "${tag}" --notes-file "{{notes}}"
+    # The notes are this release's alone: a file left behind would pass the notes
+    # check above at the next release and ship these notes again.
+    rm -f "{{notes}}"
     # release.yml builds the Linux binary on `release: published` and uploads it onto
     # this release — a Mac can't build x86_64-unknown-linux-gnu without cross tooling,
     # so the asset cannot be attached here. Wait for it rather than trusting it: a
