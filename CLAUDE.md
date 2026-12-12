@@ -108,6 +108,8 @@ Two long-lived branches: **`dev`** (the integration trunk — all work lands her
 
 The version source of truth is the workspace `version` in the root `Cargo.toml`; the binary self-reports it (`compositor --version`, via clap) and the `v<version>` git tag matches it exactly — never restate the literal elsewhere. A shipped bump is a **GitHub release** — never a bare tag. Still `0.x` while the CLI/config surface moves.
 
+**Before a release, run every entry it makes due in [`docs/release-queue.md`](docs/release-queue.md).**
+
 **Cut a release with `just release`** — the house recipe, the same shape docgraph and mycelium use. Bump the workspace `version`, curate the README (below), write `RELEASE_NOTES.md` (gitignored per-release scratch — an input to the recipe, never a tracked file), commit, then run it. It refuses a missing notes file, a dirty tree, or an existing tag *before* touching anything public; then runs the gate, pushes `dev`, fast-forwards `main`, tags, creates the release with your notes, and waits for the Linux binary to land.
 
 **Never `gh release create` by hand, and never let a workflow create the release.** Two creators race, and the loser publishes a release with **zero assets** — which reads exactly like success. `just release` is the only creator; `release.yml` only *uploads*.
