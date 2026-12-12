@@ -41,7 +41,7 @@ A `compositor.toml` in `--dir` is optional, and so is every key in it. In a `com
 
 | Key | Default | What it does |
 |---|---|---|
-| `site_name` | the folder name | Site title in the top bar and `<title>` |
+| `site_name` | the folder name in title case (`my-docs` shows as `My Docs`) | Site title in the top bar and `<title>` |
 | `docs_dir` | `docs/` if present, else `--dir` | Docs tree to render, relative to `--dir` |
 | `out_dir` | `site` | Where `build` writes the rendered site |
 | `exclude` | `[]` | Docs-dir-relative path prefixes to skip, e.g. `["superpowers/"]` for a directory you keep in git but don't publish |
